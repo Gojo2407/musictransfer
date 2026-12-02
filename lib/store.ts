@@ -8,29 +8,25 @@ export function redis(): Redis {
 export const K = {
   refresh: "mt:spotify:refresh",
   access: "mt:spotify:access",
-  playlist: "mt:spotify:playlist",
-  state: "mt:state",
-  // hash appleId -> spotify uri. Le suffixe change avec MATCHER_VERSION (lib/sync.ts) :
-  // un nouvel algorithme de correspondance repart d'un cache vide.
-  map: "mt:map:v2",
+  // v2 : synchro Spotify → Spotify (l'état de l'ancienne version Apple Music est ignoré)
+  state: "mt:state:v2",
   lock: "mt:lock",
-  oauthState: "mt:oauth-state",
 };
 
 export interface SyncState {
-  appleHash?: string;
-  /** Version de l'algorithme de correspondance utilisée pour la dernière synchro complète. */
-  matcherVersion?: number;
-  spotifySnapshot?: string;
+  /** snapshot_id des deux playlists au moment de la dernière copie. */
+  sourceSnapshot?: string;
+  targetSnapshot?: string;
+  /** Dernière lecture de la playlist source : réussie (true) ou en échec (false). */
+  sourceOk?: boolean;
   lastCheck?: string;
   lastSync?: string;
   lastResult?: string;
   lastError?: string;
-  /** Dernière lecture de la playlist Apple : complète (true) ou en échec / partielle (false). */
-  appleOk?: boolean;
   trackCount?: number;
-  matchedCount?: number;
-  notFound?: { title: string; artist: string }[];
+  copiedCount?: number;
+  /** Fichiers locaux de la source, que l'API Spotify ne permet pas de copier. */
+  skipped?: { title: string; artist: string }[];
 }
 
 export async function getState(): Promise<SyncState> {

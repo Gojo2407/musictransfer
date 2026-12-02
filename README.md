@@ -1,72 +1,75 @@
-# Music Tracker — synchro Apple Music → Spotify
+# Music Tracker — synchro d'une playlist Spotify vers son miroir
 
-Copie une playlist Apple Music (source) dans une playlist Spotify (cible), en **miroir exact** :
-ajouts, suppressions et ordre. Toutes les 10 minutes, une tâche GitHub Actions appelle le site. Le site relit
-la playlist Apple Music et ne réécrit Spotify **que si quelque chose a changé**, des deux côtés : si tu modifies
-la playlist Spotify à la main, elle est remise en miroir.
+Recopie une playlist Spotify (la **source**, celle que tu modifies) dans une autre playlist Spotify
+(le **miroir**, que tu n'as pas à gérer). C'est un **miroir exact** : ajouts, suppressions et ordre.
 
-> Ni Apple ni Spotify ne préviennent quand une playlist change. La synchro « automatique » vient donc
-> d'une vérification régulière (délai max ≈ 10 min, parfois un peu plus selon GitHub).
+Toutes les 10 minutes, un service de cron appelle le site. Le site compare la version actuelle des deux
+playlists (leur `snapshot_id`) à celle de la dernière copie :
+- si rien n'a bougé, il ne fait rien ;
+- si la source a changé, ou si quelqu'un a modifié le miroir à la main, il réécrit le miroir.
 
-## Comment ça marche
-- **Apple Music** : pas de compte développeur. Le site lit la playlist **publique** comme le fait le
-  lecteur web music.apple.com. Ce n'est pas officiel : si Apple change son site, il faudra adapter
-  `lib/apple.ts`. Par sécurité, si la lecture semble incomplète, le site ne touche pas à Spotify.
-- **Spotify** : API officielle. Recherche d'abord par ISRC (le code unique d'un enregistrement),
-  sinon par titre + artiste + durée.
-- **Stockage** : Upstash Redis (jetons Spotify, état, cache des correspondances).
+> Spotify ne prévient pas quand une playlist change. La synchro « automatique » vient donc d'une
+> vérification régulière (délai max ≈ 10 min).
 
-## Mise en place (une seule fois)
+## Limites
+- **Les deux playlists doivent appartenir au compte Spotify connecté** (ou être collaboratives avec lui).
+  Depuis février 2026, Spotify ne donne plus accès au contenu des autres playlists.
+- **Le contenu du miroir est remplacé** à chaque synchro : n'y ajoute rien à la main.
+- **Les fichiers locaux** de la source (`spotify:local:…`) ne peuvent pas être copiés via l'API ;
+  ils sont listés dans le tableau de bord.
+- Une source vide n'efface pas le miroir, sauf avec le bouton « Forcer la réécriture ».
 
-### 1. Playlist Apple Music
-Dans Apple Music : playlist → `…` → **Partager** → **Copier le lien**. La playlist doit être publique.
-Le lien ressemble à `https://music.apple.com/fr/playlist/nom/pl.u-XXXX`.
+## Mise en place
 
-### 2. Upstash Redis
-1. https://console.upstash.com → **Create database** (gratuit, région Europe).
+### 1. Upstash Redis
+1. https://console.upstash.com → **Create database** (gratuit, région `eu-central-1`).
 2. Note `UPSTASH_REDIS_REST_URL` et `UPSTASH_REDIS_REST_TOKEN` (onglet REST API).
+   Utilise le jeton normal, **pas** le jeton en lecture seule.
 
-### 3. Mettre le code sur GitHub et déployer sur Vercel
-1. Crée un dépôt **privé** sur GitHub et pousse ce dossier.
-2. https://vercel.com → **Add New Project** → importe le dépôt.
-3. Note l'URL obtenue, par ex. `https://musictracker-xxx.vercel.app`.
+### 2. Vercel
+1. **Add New Project** → importe le dépôt GitHub.
+2. **Settings → Functions → Function Region** → `fra1` (Frankfurt), près de Redis.
+3. Note l'URL du site, par ex. `https://ton-projet.vercel.app`.
 
-### 4. App Spotify
+### 3. App Spotify
 1. https://developer.spotify.com/dashboard → **Create app** (cocher *Web API*).
-2. Redirect URI : `https://musictracker-xxx.vercel.app/api/auth/callback`.
+2. Redirect URI : `https://ton-projet.vercel.app/api/auth/callback`.
 3. Note le **Client ID** et le **Client Secret**.
-4. ⚠️ Depuis février 2026, une app en mode développement ne fonctionne que si son propriétaire
-   a **Spotify Premium**.
+4. ⚠️ Une app en mode développement ne fonctionne que si son propriétaire a **Spotify Premium**.
 
-### 5. Variables d'environnement (Vercel → Settings → Environment Variables)
-Voir `.env.example` :
+### 4. Variables d'environnement (Vercel → Settings → Environment Variables)
+Voir `.env.example`. Mets en type **Secret** les variables marquées 🔒.
 
 | Variable | Valeur |
 |---|---|
-| `APPLE_PLAYLIST_URL` | lien de l'étape 1 |
-| `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | étape 4 |
-| `SPOTIFY_REDIRECT_URI` | `https://musictracker-xxx.vercel.app/api/auth/callback` |
-| `SPOTIFY_PLAYLIST_ID` | lien ou ID de la playlist Spotify cible (vide = créée automatiquement) |
-| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | étape 2 |
-| `CRON_SECRET` | une longue chaîne aléatoire |
-| `DASHBOARD_PASSWORD` | mot de passe du tableau de bord |
+| `SOURCE_PLAYLIST_ID` | lien ou ID de la playlist que tu modifies |
+| `SPOTIFY_PLAYLIST_ID` | lien ou ID de la playlist miroir |
+| `SPOTIFY_CLIENT_ID` | étape 3 |
+| `SPOTIFY_CLIENT_SECRET` 🔒 | étape 3 |
+| `SPOTIFY_REDIRECT_URI` | `https://ton-projet.vercel.app/api/auth/callback` |
+| `UPSTASH_REDIS_REST_URL` | étape 1 |
+| `UPSTASH_REDIS_REST_TOKEN` 🔒 | étape 1 |
+| `CRON_SECRET` 🔒 | longue chaîne aléatoire |
+| `DASHBOARD_PASSWORD` 🔒 | mot de passe du tableau de bord |
 
-Puis **Redeploy** pour que les variables soient prises en compte.
+Les liens `https://open.spotify.com/playlist/…?si=…` sont acceptés tels quels.
+Après chaque changement : **Redeploy**.
 
-### 6. Connecter Spotify
-Ouvre le site, entre le mot de passe, clique sur **Connecter Spotify**, puis sur **Synchroniser maintenant**.
-La première synchro d'une grosse playlist peut se faire en plusieurs passages (45 s max par passage) :
-relance-la, ou laisse le cron finir.
+### 5. Connecter Spotify
+Ouvre le site, entre le mot de passe, clique sur **Connecter Spotify** avec le compte propriétaire des
+deux playlists, puis sur **Synchroniser maintenant**.
 
-> ⚠️ Si tu indiques une playlist Spotify existante, **son contenu est remplacé** par celui d'Apple Music.
+### 6. Synchro automatique : cron-job.org
+Les tâches planifiées GitHub Actions se sont révélées peu fiables pour ce projet. On utilise cron-job.org :
+1. Crée un compte sur https://cron-job.org → **Create cronjob**.
+2. URL : `https://ton-projet.vercel.app/api/sync`, toutes les 10 minutes.
+3. **Advanced** :
+   - Request method : `POST` ;
+   - header `Authorization` = `Bearer <ton CRON_SECRET>`.
+4. **Test run** : la réponse doit être un code `200`.
 
-### 7. Activer la synchro automatique
-Dans le dépôt GitHub → **Settings → Secrets and variables → Actions**, ajoute :
-- `SITE_URL` = `https://musictracker-xxx.vercel.app` (sans `/` final)
-- `CRON_SECRET` = la même valeur que dans Vercel
-
-Le workflow `.github/workflows/sync.yml` tourne alors toutes les 10 minutes. Tu peux aussi le lancer à la main
-(onglet **Actions** → *Run workflow*).
+Le workflow `.github/workflows/sync.yml` reste disponible pour lancer une synchro à la main
+(onglet Actions → *Run workflow*), avec les secrets GitHub `SITE_URL` et `CRON_SECRET`.
 
 ## Développement local (optionnel)
 Nécessite Node.js 20+.
@@ -76,9 +79,4 @@ cp .env.example .env.local   # puis remplir, avec SPOTIFY_REDIRECT_URI=http://12
 npm run dev                  # http://127.0.0.1:3000
 npm test
 ```
-En local, le cookie de session est marqué `secure` : utilise `http://127.0.0.1` (que les navigateurs
-traitent comme sûr) et ajoute aussi cette redirect URI dans l'app Spotify.
-
-## Limites
-- Les titres absents de Spotify, ou mal reconnus, sont listés dans le tableau de bord.
-- Les morceaux importés à la main dans ta bibliothèque Apple (hors catalogue) ne sont pas visibles publiquement.
+Ajoute aussi `http://127.0.0.1:3000/api/auth/callback` comme Redirect URI dans l'app Spotify.

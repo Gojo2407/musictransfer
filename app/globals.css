@@ -17,7 +17,6 @@
   --idle: #6c6b75;
   --idle-soft: rgba(108, 107, 117, 0.12);
 
-  --apple: #fa2d48;
   --spotify: #1ed760;
   --primary: #16161a;
   --primary-text: #ffffff;
@@ -57,7 +56,7 @@
 body {
   margin: 0;
   background:
-    radial-gradient(60rem 30rem at 15% -10%, rgba(250, 45, 72, 0.1), transparent 60%),
+    radial-gradient(60rem 30rem at 15% -10%, rgba(30, 215, 96, 0.12), transparent 60%),
     radial-gradient(60rem 30rem at 85% -10%, rgba(30, 215, 96, 0.1), transparent 60%),
     var(--bg);
   background-attachment: fixed;
@@ -294,7 +293,7 @@ input:focus-visible {
 a.album:hover {
   transform: translateY(-4px) rotate(-1deg);
 }
-a.album-spotify:hover {
+a.album-mirror:hover {
   transform: translateY(-4px) rotate(1deg);
 }
 .cover {
@@ -317,11 +316,14 @@ a.album-spotify:hover {
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.22), transparent 45%);
   pointer-events: none;
 }
-.cover-apple {
-  background: linear-gradient(145deg, #ff7a8a 0%, #fa2d48 45%, #b4123a 100%);
-}
-.cover-spotify {
+/* source : vert Spotify ; miroir : pochette noire au logo vert */
+.cover-source {
   background: linear-gradient(145deg, #3ae57a 0%, #1db954 45%, #0f6b33 100%);
+}
+.cover-mirror {
+  background:
+    radial-gradient(circle at 70% 25%, rgba(30, 215, 96, 0.28), transparent 55%),
+    linear-gradient(145deg, #2a2a30 0%, #141417 55%, #050506 100%);
 }
 .cover-art {
   display: grid;
@@ -382,17 +384,17 @@ a.album-spotify:hover {
   opacity: 0;
   will-change: transform, opacity;
 }
-/* Apple -> Spotify, par le haut */
+/* source -> miroir, par le haut */
 .disc-a {
-  animation: cd-to-spotify 4.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  animation: cd-to-mirror 4.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
-/* Spotify -> Apple, par le bas, décalé d'une demi-période */
+/* miroir -> source, par le bas, décalé d'une demi-période */
 .disc-b {
-  animation: cd-to-apple 4.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  animation: cd-to-source 4.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
   animation-delay: -2.2s;
 }
-/* `left` est relatif à la piste : -20 % = caché derrière la pochette Apple, 120 % = derrière Spotify */
-@keyframes cd-to-spotify {
+/* `left` est relatif à la piste : -20 % = caché derrière la pochette source, 120 % = derrière le miroir */
+@keyframes cd-to-mirror {
   0% {
     left: -20%;
     transform: translateY(0) rotate(0deg) scale(0.85);
@@ -414,7 +416,7 @@ a.album-spotify:hover {
     opacity: 0;
   }
 }
-@keyframes cd-to-apple {
+@keyframes cd-to-source {
   0% {
     left: 120%;
     transform: translateY(0) rotate(0deg) scale(0.85);
@@ -527,7 +529,7 @@ a.album-spotify:hover {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--apple), var(--spotify));
+  background: linear-gradient(90deg, #0f6b33, var(--spotify));
 }
 .actions form {
   margin: 0;

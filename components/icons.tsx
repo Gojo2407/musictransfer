@@ -1,16 +1,16 @@
 /** Logos simplifiés (dessinés à la main) et pictos de statut. */
 
-export function AppleMusicIcon({ size = 40 }: { size?: number }) {
+/** Playlist miroir : disque sombre et deux flèches de synchronisation vertes. */
+export function MirrorIcon({ size = 40 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
-      <defs>
-        <linearGradient id="am-grad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#fb5c74" />
-          <stop offset="1" stopColor="#fa233b" />
-        </linearGradient>
-      </defs>
-      <rect width="48" height="48" rx="11" fill="url(#am-grad)" />
-      <MusicNote color="#fff" />
+      <circle cx="24" cy="24" r="24" fill="#0b0b0d" />
+      <g fill="none" stroke="#1ed760" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M13 22A11 11 0 0 1 33.5 18.5" />
+        <path d="M34.5 12.5 33.8 18.8 27.6 17.8" />
+        <path d="M35 26A11 11 0 0 1 14.5 29.5" />
+        <path d="M13.5 35.5 14.2 29.2 20.4 30.2" />
+      </g>
     </svg>
   );
 }

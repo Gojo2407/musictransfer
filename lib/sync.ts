@@ -1,22 +1,16 @@
-import { createHash } from "node:crypto";
-import { getApplePlaylist } from "./apple";
 import { env } from "./env";
-import { ensurePlaylist, findTrack, getSnapshot, replacePlaylist } from "./spotify";
+import { parsePlaylistId } from "./playlist";
+import { getSnapshot, readPlaylist, replacePlaylist } from "./spotify";
 import { K, patchState, getState, redis } from "./store";
-import type { AppleTrack } from "./types";
-
-/** Au-delà, on s'arrête et on laisse le prochain passage du cron continuer (le cache garde la progression). */
-const TIME_BUDGET_MS = 45_000;
-const CONCURRENCY = 4;
-/**
- * À incrémenter quand la logique de correspondance change (et changer K.map en même temps) :
- * la synchro suivante recalcule alors tous les titres, sans action manuelle.
- * v2 : priorité aux albums/singles de l'artiste plutôt qu'aux compilations.
- */
-const MATCHER_VERSION = 2;
-
 import type { SyncResult } from "./describe";
 export type { SyncResult };
+
+export function sourceId(): string {
+  return parsePlaylistId(env("SOURCE_PLAYLIST_ID"));
+}
+export function targetId(): string {
+  return parsePlaylistId(env("SPOTIFY_PLAYLIST_ID"));
+}
 
 export async function runSync({ force = false } = {}): Promise<SyncResult> {
   const r = redis();
@@ -38,91 +32,56 @@ export async function runSync({ force = false } = {}): Promise<SyncResult> {
 }
 
 async function doSync(force: boolean): Promise<SyncResult> {
-  const started = Date.now();
-  let apple: Awaited<ReturnType<typeof getApplePlaylist>>;
+  const src = sourceId();
+  const dst = targetId();
+  if (src === dst) {
+    return { status: "skipped", reason: "La playlist source et la playlist miroir sont identiques." };
+  }
+
+  const state = await getState();
+
+  // Vérification légère : chaque modification d'une playlist change son snapshot_id.
+  let srcSnap: string;
   try {
-    apple = await getApplePlaylist(env("APPLE_PLAYLIST_URL"));
+    srcSnap = await getSnapshot(src);
   } catch (e) {
-    await patchState({ appleOk: false });
+    await patchState({ sourceOk: false });
     throw e;
   }
-  const { tracks, complete, source } = apple;
-  // Sert au tableau de bord : l'encadré Apple Music est vert si la playlist a été lue entièrement.
-  await patchState({ appleOk: complete });
+  const dstSnap = await getSnapshot(dst);
 
-  if (!complete) {
-    return { status: "skipped", reason: `Lecture Apple incomplète (source ${source}) : rien n'est modifié côté Spotify.` };
-  }
-  if (tracks.length === 0 && !force) {
-    return { status: "skipped", reason: "La playlist Apple semble vide : synchro forcée requise pour vider Spotify." };
+  // Ni la source ni le miroir n'ont bougé depuis la dernière copie → rien à faire.
+  if (!force && state.sourceSnapshot === srcSnap && state.targetSnapshot === dstSnap) {
+    await patchState({ sourceOk: true });
+    return { status: "unchanged", tracks: state.trackCount ?? 0 };
   }
 
-  const appleHash = createHash("sha256").update(tracks.map((t) => t.appleId).join(",")).digest("hex");
-  const playlistId = await ensurePlaylist();
-  const state = await getState();
-  const snapshot = await getSnapshot(playlistId);
-
-  // Rien n'a changé côté Apple, personne n'a touché la playlist Spotify et l'algorithme
-  // de correspondance est le même → rien à faire.
-  if (
-    !force &&
-    state.appleHash === appleHash &&
-    state.spotifySnapshot === snapshot &&
-    state.matcherVersion === MATCHER_VERSION
-  ) {
-    return { status: "unchanged", tracks: tracks.length };
+  let items: Awaited<ReturnType<typeof readPlaylist>>;
+  try {
+    items = await readPlaylist(src);
+  } catch (e) {
+    await patchState({ sourceOk: false });
+    throw e;
   }
 
-  // Résolution des titres, avec cache appleId → uri Spotify.
-  const ids = [...new Set(tracks.map((t) => t.appleId))];
-  const cached = ids.length ? ((await redis().hmget<Record<string, string>>(K.map, ...ids)) ?? {}) : {};
-  const uriOf = new Map<string, string | null>();
-  for (const id of ids) if (cached[id]) uriOf.set(id, cached[id]);
-
-  const todo: AppleTrack[] = [];
-  const seen = new Set<string>();
-  for (const t of tracks) {
-    if (!uriOf.has(t.appleId) && !seen.has(t.appleId)) {
-      todo.push(t);
-      seen.add(t.appleId);
-    }
+  // Sécurité : une source vide viderait le miroir. On ne le fait que sur demande explicite.
+  if (items.length === 0 && !force) {
+    await patchState({ sourceOk: true });
+    return { status: "skipped", reason: "La playlist source est vide : utilise « Forcer » pour vider aussi le miroir." };
   }
 
-  let i = 0;
-  const worker = async () => {
-    while (i < todo.length && Date.now() - started < TIME_BUDGET_MS) {
-      const t = todo[i++];
-      const uri = await findTrack(t);
-      uriOf.set(t.appleId, uri);
-      // Seules les correspondances trouvées sont mises en cache : un titre
-      // introuvable sera recherché à nouveau à la prochaine modification.
-      if (uri) await redis().hset(K.map, { [t.appleId]: uri });
-    }
-  };
-  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+  const uris = items.filter((i) => !i.isLocal).map((i) => i.uri);
+  const local = items.filter((i) => i.isLocal).map((i) => ({ title: i.name, artist: i.artist }));
 
-  const remaining = todo.filter((t) => !uriOf.has(t.appleId)).length;
-  if (remaining > 0) {
-    return { status: "partial", resolved: todo.length - remaining, remaining };
-  }
-
-  const uris: string[] = [];
-  const notFound: { title: string; artist: string }[] = [];
-  for (const t of tracks) {
-    const u = uriOf.get(t.appleId);
-    if (u) uris.push(u);
-    else notFound.push({ title: t.title, artist: t.artist });
-  }
-
-  const newSnapshot = await replacePlaylist(playlistId, uris);
+  const newDstSnap = await replacePlaylist(dst, uris);
   await patchState({
-    appleHash,
-    matcherVersion: MATCHER_VERSION,
-    spotifySnapshot: newSnapshot,
+    sourceOk: true,
+    sourceSnapshot: srcSnap,
+    targetSnapshot: newDstSnap,
     lastSync: new Date().toISOString(),
-    trackCount: tracks.length,
-    matchedCount: uris.length,
-    notFound,
+    trackCount: items.length,
+    copiedCount: uris.length,
+    skipped: local,
   });
-  return { status: "synced", tracks: tracks.length, matched: uris.length, notFound: notFound.length };
+  return { status: "synced", tracks: items.length, copied: uris.length, skipped: local.length };
 }
